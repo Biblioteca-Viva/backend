@@ -64,7 +64,6 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, "Argumento Inválido ", request);
     }
 
-
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiErrorResponse> handleAccessDeniedException(AccessDeniedException ex, HttpServletRequest request) {
         return build(HttpStatus.FORBIDDEN, ex.getMessage(), request);
