@@ -25,7 +25,7 @@ services:
                     memory: 256M
 
     backend:
-        image: ghcr.io/seu_usuario_minusculo/seu_repo_minusculo:latest
+        image: ghcr.io/biblioteca-viva/backend:latest
         container_name: bv-backend
         restart: unless-stopped
         env_file:
