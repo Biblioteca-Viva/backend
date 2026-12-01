@@ -11,13 +11,16 @@ import org.bibliotecaviva.backend.domain.exceptions.AccountNotPendingException;
 import org.bibliotecaviva.backend.domain.exceptions.UserNotFoundException;
 import org.bibliotecaviva.backend.persistence.repository.BookClubRepository;
 import org.bibliotecaviva.backend.persistence.repository.BookClubReviewRepository;
+import org.bibliotecaviva.backend.persistence.repository.CommentReplyRepository;
 import org.bibliotecaviva.backend.persistence.repository.CommentRepository;
+import org.bibliotecaviva.backend.persistence.repository.NewsRepository;
 import org.bibliotecaviva.backend.persistence.repository.RefreshTokenRepository;
 import org.bibliotecaviva.backend.persistence.repository.UserRepository;
 import org.bibliotecaviva.backend.persistence.repository.WorkRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
@@ -59,6 +62,15 @@ class UserManagementServiceTest {
 
     @Mock
     private BookClubReviewRepository bookClubReviewRepository;
+
+    @Mock
+    private NewsRepository newsRepository;
+
+    @Mock
+    private CommentReplyRepository commentReplyRepository;
+
+    @Mock
+    private ApplicationEventPublisher events;
 
     @InjectMocks
     private UserManagementService userManagementService;
@@ -152,6 +164,7 @@ class UserManagementServiceTest {
 
         userManagementService.deleteUser(id);
 
+        verify(commentReplyRepository).deleteAllByUserId(id);
         verify(commentRepository).deleteLikesFromCommentsByUserId(id);
         verify(commentRepository).deleteAllByUserId(id);
         verify(bookClubReviewRepository).deleteAllByUserId(id);
@@ -160,6 +173,7 @@ class UserManagementServiceTest {
         verify(bookClubRepository).deleteParticipantLinksByUserId(id);
         verify(bookClubRepository).clearOrganizerByUserId(id);
         verify(workRepository).detachAuthorByUserId(id, user.getName());
+        verify(newsRepository).clearAuthorByUserId(id);
         verify(userRepository).delete(user);
     }
 

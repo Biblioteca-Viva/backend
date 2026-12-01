@@ -1,6 +1,7 @@
 package org.bibliotecaviva.backend.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.bibliotecaviva.backend.application.dtos.CloudinaryUploadResult;
 import org.bibliotecaviva.backend.application.services.CloudinaryService;
 import org.bibliotecaviva.backend.domain.entities.BookClub;
 import org.bibliotecaviva.backend.domain.entities.User;
@@ -33,7 +34,7 @@ class BookClubControllerIntegrationTest extends IntegrationTestSupport {
     @BeforeEach
     void setupCloudinary() {
         when(cloudinaryService.uploadImage(any()))
-                .thenReturn("https://res.cloudinary.com/test/capa.jpg");
+                .thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/capa.jpg", "bookclub/capa"));
     }
 
     @Test
@@ -168,6 +169,46 @@ class BookClubControllerIntegrationTest extends IntegrationTestSupport {
                         .header("Authorization", bearer(extraStudent)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.status").value(409));
+    }
+
+    @Test
+    void studentShouldNotBeAbleToCreateBookClub() throws Exception {
+        User student = createActiveStudent();
+        Map<String, Object> payload = bookClubPayload("Capitães da Areia", futureDate(8));
+
+        mockMvc.perform(multipart("/bookclub")
+                        .file(dataPart(payload))
+                        .file(imagePart())
+                        .header("Authorization", bearer(student)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void curatorShouldBeAbleToCreateBookClub() throws Exception {
+        User curator = createActiveCurator();
+        Map<String, Object> payload = bookClubPayload("Vidas Secas", futureDate(9));
+
+        mockMvc.perform(multipart("/bookclub")
+                        .file(dataPart(payload))
+                        .file(imagePart())
+                        .header("Authorization", bearer(curator)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.bookName").value("Vidas Secas"))
+                .andExpect(jsonPath("$.organizerName").value(curator.getName()));
+    }
+
+    @Test
+    void adminShouldBeAbleToCreateBookClub() throws Exception {
+        User admin = createActiveAdmin();
+        Map<String, Object> payload = bookClubPayload("Grande Sertão: Veredas", futureDate(10));
+
+        mockMvc.perform(multipart("/bookclub")
+                        .file(dataPart(payload))
+                        .file(imagePart())
+                        .header("Authorization", bearer(admin)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.bookName").value("Grande Sertão: Veredas"))
+                .andExpect(jsonPath("$.organizerName").value(admin.getName()));
     }
 
     @Test

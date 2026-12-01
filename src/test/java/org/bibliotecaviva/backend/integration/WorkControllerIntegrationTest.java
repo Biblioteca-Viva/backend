@@ -1,8 +1,10 @@
 package org.bibliotecaviva.backend.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.bibliotecaviva.backend.application.dtos.CloudinaryUploadResult;
 import org.bibliotecaviva.backend.application.services.CloudinaryService;
 import org.bibliotecaviva.backend.domain.entities.User;
+import org.bibliotecaviva.backend.domain.entities.textual.Cordel;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,6 +23,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -34,12 +37,86 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class WorkControllerIntegrationTest extends IntegrationTestSupport {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.bibliotecaviva.backend.application.services.WorkViewService views;
+
+    @org.springframework.test.context.transaction.AfterTransaction
+    void flushViewsAfterFixtureRollback() {
+        // The fixtures no longer exist; clear their pending deltas before the context shuts down.
+        views.flush();
+    }
+
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "both", "blank"})
+    void updateMustRejectInvalidAuthorshipWithoutChangingWork(String scenario) throws Exception {
+        var curator = createActiveCurator();
+        var article = createArticleInDatabase(curator);
+        var originalTitle = article.getTitle();
+        var payload = baseWorkPayload("Titulo alterado", curator.getEmail());
+        payload.put("content", "Novo conteudo");
+        if (scenario.equals("missing")) payload.remove("authorEmail");
+        if (scenario.equals("both")) payload.put("authorName", "Outro autor");
+        if (scenario.equals("blank")) {
+            payload.remove("authorEmail");
+            payload.put("authorName", "   ");
+        }
+        mockMvc.perform(put("/work/articles/{id}", article.getId())
+                        .header("Authorization", bearer(curator))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+        assertEquals(originalTitle, article.getTitle());
+        assertEquals(curator, article.getAuthor());
+        org.mockito.Mockito.verify(cloudinaryService, org.mockito.Mockito.never()).uploadImage(any());
+    }
+
+    @Test
+    void wrongSubtypeMustReturnBadRequestBeforeUpload() throws Exception {
+        var curator = createActiveCurator();
+        var article = createArticleInDatabase(curator);
+        var originalTitle = article.getTitle();
+        var payload = baseWorkPayload("Titulo alterado", curator.getEmail());
+        mockMvc.perform(multipart(HttpMethod.PUT, "/work/arts/" + article.getId())
+                        .file(new MockMultipartFile("data", "", MediaType.APPLICATION_JSON_VALUE, json(payload).getBytes()))
+                        .file(new MockMultipartFile("image", "test.png", "image/png", "image".getBytes()))
+                        .header("Authorization", bearer(curator)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+        assertEquals(originalTitle, article.getTitle());
+        org.mockito.Mockito.verify(cloudinaryService, org.mockito.Mockito.never()).uploadImage(any());
+    }
+
+    @Test
+    void updateMaySwitchBetweenRegisteredAndExternalAuthor() throws Exception {
+        var curator = createActiveCurator();
+        var article = createArticleInDatabase(curator);
+        var payload = baseWorkPayload("Titulo alterado", curator.getEmail());
+        payload.put("content", "Novo conteudo");
+        payload.remove("authorEmail");
+        payload.put("authorName", "Autor externo");
+        mockMvc.perform(put("/work/articles/{id}", article.getId())
+                        .header("Authorization", bearer(curator))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(payload)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").value("Autor externo"));
+        assertNull(article.getAuthor());
+        payload.remove("authorName");
+        payload.put("authorEmail", curator.getEmail());
+        mockMvc.perform(put("/work/articles/{id}", article.getId())
+                        .header("Authorization", bearer(curator))
+                        .contentType(MediaType.APPLICATION_JSON).content(json(payload)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").value(curator.getName()));
+        assertNull(article.getAuthorName());
+        assertEquals(curator, article.getAuthor());
+    }
+
     @MockitoBean
     private CloudinaryService cloudinaryService;
 
     @BeforeEach
     void setupCloudinary() {
-        when(cloudinaryService.uploadImage(any())).thenReturn("https://res.cloudinary.com/test/image.png");
+        when(cloudinaryService.uploadImage(any()))
+                .thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/image.png", "test-img-id"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -78,16 +155,19 @@ class WorkControllerIntegrationTest extends IntegrationTestSupport {
 
         UUID id = UUID.fromString(jsonFrom(createResult.andReturn()).get("id").asText());
 
-        mockMvc.perform(get("/work/" + id))
+        var getResult = mockMvc.perform(get("/work/" + id))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(id.toString()))
                 .andExpect(jsonPath("$.title").value(title))
                 .andExpect(jsonPath("$.type").value(spec.type()))
                 .andExpect(jsonPath("$.likeCount").value(0))
                 .andExpect(jsonPath("$.commentCount").value(0));
+        getResult.andExpect(jsonPath("$.viewCount").value(1));
+        assertSpecificFields(getResult, spec.createAssertions());
 
         flushAndClear();
-        assertEquals(1L, workRepository.findById(id).orElseThrow().getViewCount());
+        // Views are persisted by the periodic flush, not by the GET.
+        assertEquals(0L, workRepository.findById(id).orElseThrow().getViewCount());
 
         mockMvc.perform(get("/work")
                         .queryParam("type", spec.queryType()))
@@ -121,6 +201,9 @@ class WorkControllerIntegrationTest extends IntegrationTestSupport {
                 .andExpect(jsonPath("$.author").value(curator.getName()))
                 .andExpect(jsonPath("$.type").value(spec.type()));
         assertSpecificFields(updateResult, spec.updateAssertions());
+        flushAndClear();
+        assertSpecificFields(mockMvc.perform(get("/work/" + id))
+                .andExpect(status().isOk()), spec.updateAssertions());
 
         mockMvc.perform(delete("/work/" + id)
                         .header("Authorization", authorization))
@@ -243,6 +326,46 @@ class WorkControllerIntegrationTest extends IntegrationTestSupport {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(invalid)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void shouldDeleteLikedWorkAndItsLikeLinks() throws Exception {
+        User curator = createActiveCurator();
+        User student = createActiveStudent();
+        var work = createArticleInDatabase(curator, uniqueTitle("Obra curtida"));
+        userRepository.likeWork(student.getId(), work.getId());
+        flushAndClear();
+
+        mockMvc.perform(delete("/work/{id}", work.getId())
+                        .header("Authorization", bearer(curator)))
+                .andExpect(status().isNoContent());
+        flushAndClear();
+
+        assertTrue(workRepository.findById(work.getId()).isEmpty());
+        assertTrue(userRepository.findLikedWorkIdsByUserId(student.getId()).isEmpty());
+    }
+
+    @Test
+    void shouldDetachCordelIllustrationBeforeDeletingArt() throws Exception {
+        User curator = createActiveCurator();
+        String authorization = bearer(curator);
+        String artTitle = uniqueTitle("Arte referenciada");
+        UUID artId = createWorkThroughApi("arts", artPayload(artTitle, curator.getEmail()), authorization);
+        Map<String, Object> cordelPayload = baseWorkPayload(uniqueTitle("Cordel ilustrado"), curator.getEmail());
+        cordelPayload.put("content", "Conteudo do cordel");
+        cordelPayload.put("rhymeScheme", "ABAB");
+        cordelPayload.put("artName", artTitle);
+        UUID cordelId = createWorkThroughApi("cordels", cordelPayload, authorization);
+        flushAndClear();
+
+        mockMvc.perform(delete("/work/{id}", artId)
+                        .header("Authorization", authorization))
+                .andExpect(status().isNoContent());
+        flushAndClear();
+
+        assertTrue(workRepository.findById(artId).isEmpty());
+        Cordel cordel = (Cordel) workRepository.findById(cordelId).orElseThrow();
+        assertNull(cordel.getIllustration());
     }
 
     @Test
@@ -379,8 +502,8 @@ class WorkControllerIntegrationTest extends IntegrationTestSupport {
                             p.put("rhymeScheme", "ABAB");
                             p.put("poemType", "Free verse");
                         },
-                        Map.of("content", "Poem content"),
-                        Map.of("content", "Updated poem content")
+                        Map.of("content", "Poem content", "rhymeScheme", "AABB", "poemType", "Sonnet"),
+                        Map.of("content", "Updated poem content", "rhymeScheme", "ABAB", "poemType", "Free verse")
                 )),
                 Arguments.of(new WorkEndpointCase(
                         "articles",

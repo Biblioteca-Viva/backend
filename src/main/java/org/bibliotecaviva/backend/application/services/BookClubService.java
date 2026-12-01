@@ -47,7 +47,7 @@ public class BookClubService {
         if (bookClubRepository.existsBookClubByDateBetween(mothStart, monthEnd)) {
             throw new ConflictException("Já existe um clube do livro agendado para este mês");
         }
-        bookClub.setBookCoverUrl(cloudinaryService.uploadImage(image));
+        bookClub.setBookCoverUrl(cloudinaryService.uploadImage(image).url());
         return bookClubMapper.toDto(bookClubRepository.save(bookClub), 0L,BigDecimal.ZERO);
     }
 
@@ -91,7 +91,7 @@ public class BookClubService {
         }
         bookClubMapper.partialUpdate(requestDTO, bookClub);
         if (image != null && !image.isEmpty()) {
-            bookClub.setBookCoverUrl(cloudinaryService.uploadImage(image));
+            bookClub.setBookCoverUrl(cloudinaryService.uploadImage(image).url());
         }
         return bookClubMapper.toDto(bookClub, bookClubRepository.countParticipants(id),bookClubRepository.getAverageRating(id));
     }
@@ -139,8 +139,8 @@ public class BookClubService {
         var organizer = bookClub.getOrganizer();
         var participants = bookClub.getParticipants().stream().map(User::getName).toList();
 
-        return new BookClubParticipants(organizer.getName(),
+        return new BookClubParticipants(
+                organizer != null ? organizer.getName() : null,
                 participants);
-
     }
 }

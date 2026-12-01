@@ -8,6 +8,7 @@ import org.bibliotecaviva.backend.application.dtos.response.ReviewSummaryRespons
 import org.bibliotecaviva.backend.domain.entities.BookClubReview;
 import org.bibliotecaviva.backend.domain.entities.User;
 import org.bibliotecaviva.backend.domain.enums.Role;
+import org.bibliotecaviva.backend.domain.exceptions.BookClubNotFoundException;
 import org.bibliotecaviva.backend.domain.exceptions.CommentNotFoundException;
 import org.bibliotecaviva.backend.persistence.repository.BookClubRepository;
 import org.bibliotecaviva.backend.persistence.repository.BookClubReviewRepository;
@@ -15,6 +16,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
@@ -28,17 +30,19 @@ public class BookClubReviewService {
     public BookClubReviewResponseDTO create(UUID bookClubId, @Valid BookClubReviewRequestDTO dto, User user) {
         var toSave = toEntity(dto);
         toSave.setBookClub(bookClubRepository.findById(bookClubId)
-                .orElseThrow(() -> new RuntimeException("BookClub not found")));
+                .orElseThrow(() -> new BookClubNotFoundException("BookClub not found")));
         toSave.setUser(user);
         return toDTO(reviewRepository.save(toSave));
     }
 
+    @Transactional(readOnly = true)
     public Page<BookClubReviewResponseDTO> getByBookClubId(UUID bookClubId, Pageable pageable) {
 
         return reviewRepository.findByBookClubId(bookClubId, pageable)
                 .map(this::toDTO);
     }
 
+    @Transactional(readOnly = true)
     public Page<ReviewSummaryResponseDTO> getAll(Pageable pageable) {
         return reviewRepository.findAllWithUserAndBookClub(pageable).map(c ->
                 new ReviewSummaryResponseDTO(

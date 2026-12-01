@@ -13,6 +13,7 @@ import org.bibliotecaviva.backend.persistence.repository.WorkRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -47,6 +48,9 @@ class WorkServiceLikeTest {
     @Mock
     private CloudinaryService cloudinaryService;
 
+    @Mock
+    private ApplicationEventPublisher events;
+
     @InjectMocks
     private WorkService workService;
 
@@ -57,7 +61,7 @@ class WorkServiceLikeTest {
         User user = buildUser(userId);
         Article work = buildArticle(workId, user);
 
-        when(workRepository.findById(workId)).thenReturn(Optional.of(work));
+        when(workRepository.existsById(workId)).thenReturn(true);
         when(workRepository.getLikeCount(workId)).thenReturn(1L);
 
         LikeResponseDTO response = workService.like(workId, user);
@@ -72,9 +76,8 @@ class WorkServiceLikeTest {
         UUID workId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
         User user = buildUser(userId);
-        Article work = buildArticle(workId, user);
 
-        when(workRepository.findById(workId)).thenReturn(Optional.of(work));
+        when(workRepository.existsById(workId)).thenReturn(true);
         when(workRepository.getLikeCount(workId)).thenReturn(0L);
 
         LikeResponseDTO response = workService.unLike(workId, user);
@@ -89,7 +92,7 @@ class WorkServiceLikeTest {
         UUID workId = UUID.randomUUID();
         User user = buildUser(UUID.randomUUID());
 
-        when(workRepository.findById(workId)).thenReturn(Optional.empty());
+        when(workRepository.existsById(workId)).thenReturn(false);
 
         assertThrows(WorkNotFoundException.class, () -> workService.like(workId, user));
         verify(userRepository, never()).likeWork(user.getId(), workId);
@@ -100,7 +103,7 @@ class WorkServiceLikeTest {
         UUID workId = UUID.randomUUID();
         User user = buildUser(UUID.randomUUID());
 
-        when(workRepository.findById(workId)).thenReturn(Optional.empty());
+        when(workRepository.existsById(workId)).thenReturn(false);
 
         assertThrows(WorkNotFoundException.class, () -> workService.unLike(workId, user));
         verify(userRepository, never()).unlikeWork(user.getId(), workId);

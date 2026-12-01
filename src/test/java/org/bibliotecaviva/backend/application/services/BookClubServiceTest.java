@@ -1,5 +1,6 @@
 package org.bibliotecaviva.backend.application.services;
 
+import org.bibliotecaviva.backend.application.dtos.CloudinaryUploadResult;
 import org.bibliotecaviva.backend.application.dtos.request.BookClubRequestDTO;
 import org.bibliotecaviva.backend.application.dtos.response.BookClubResponseDTO;
 import org.bibliotecaviva.backend.application.dtos.response.SubscribeResponseDTO;
@@ -33,6 +34,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,7 +74,7 @@ class BookClubServiceTest {
         when(bookClubRepository.save(mapped)).thenReturn(mapped);
         when(bookClubMapper.toDto(mapped, 0L, BigDecimal.ZERO)).thenReturn(expected);
         MockMultipartFile image = coverImage();
-        when(cloudinaryService.uploadImage(image)).thenReturn("https://res.cloudinary.com/test/capa.jpg");
+        when(cloudinaryService.uploadImage(image)).thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/capa.jpg", "bookclub/capa"));
 
         BookClubResponseDTO response = bookClubService.create(request, image, organizer);
 
@@ -226,7 +228,7 @@ class BookClubServiceTest {
 
         when(bookClubRepository.findById(id)).thenReturn(Optional.of(club));
         when(bookClubRepository.existsBookClubByDateBetweenAndIdNot(any(), any(), eq(id))).thenReturn(false);
-        when(cloudinaryService.uploadImage(image)).thenReturn("https://res.cloudinary.com/test/nova-capa.jpg");
+        when(cloudinaryService.uploadImage(image)).thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/nova-capa.jpg", "bookclub/nova-capa"));
         when(bookClubRepository.countParticipants(id)).thenReturn(1L);
         when(bookClubRepository.getAverageRating(id)).thenReturn(BigDecimal.ONE);
         when(bookClubMapper.toDto(club, 1L, BigDecimal.ONE)).thenReturn(expected);
@@ -330,6 +332,21 @@ class BookClubServiceTest {
         when(bookClubRepository.findById(id)).thenReturn(Optional.empty());
 
         assertThrows(NotFoundException.class, () -> bookClubService.getParticipants(id));
+    }
+
+    @Test
+    void getParticipantsShouldReturnNullOrganizerWhenOrganizerWasDeleted() {
+        UUID id = UUID.randomUUID();
+        User student = buildUser(UUID.randomUUID(), Role.ALUNO);
+        student.setName("Carlos");
+        BookClub club = buildBookClub(id, null, LocalDateTime.now().plusDays(5));
+        club.getParticipants().add(student);
+        when(bookClubRepository.findById(id)).thenReturn(Optional.of(club));
+
+        var response = bookClubService.getParticipants(id);
+
+        assertNull(response.organizer());
+        assertEquals(List.of("Carlos"), response.students());
     }
 
     @Test

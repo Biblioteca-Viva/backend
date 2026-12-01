@@ -11,10 +11,26 @@ http:
 runtime:
   variables:
     - name: id
-      value: 33333333-3333-3333-3333-333333333003
+      value: cb1361d5-05f0-4079-b985-42c78adc6f54
 
 settings:
   encodeUrl: true
   timeout: 0
   followRedirects: true
   maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+docs: |-
+  # Subscribe to Book Club (Inscrever-se no Clube do Livro)
+
+  Inscreve o usuário autenticado no encontro do Clube do Livro.
+
+  ## Autenticação
+  - Requer usuário autenticado (qualquer perfil).
+
+  ## Respostas esperadas
+  - `200`: Inscrição realizada com sucesso.
+  - `400`: Formato de ID inválido.
+  - `401`: Não autenticado.
+  - `404`: Clube do livro não encontrado.
+  - `409`: Usuário já está inscrito neste clube.

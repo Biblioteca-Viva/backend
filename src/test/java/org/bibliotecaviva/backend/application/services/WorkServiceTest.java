@@ -23,9 +23,11 @@ import org.bibliotecaviva.backend.domain.exceptions.WorkNotFoundException;
 import org.bibliotecaviva.backend.persistence.repository.CommentRepository;
 import org.bibliotecaviva.backend.persistence.repository.UserRepository;
 import org.bibliotecaviva.backend.persistence.repository.WorkRepository;
+import org.bibliotecaviva.backend.application.dtos.CloudinaryUploadResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
@@ -69,6 +71,15 @@ class WorkServiceTest {
     @Mock
     private CloudinaryService cloudinaryService;
 
+    @Mock
+    private ApplicationEventPublisher events;
+
+    @Mock
+    private WorkViewService workViewService;
+
+    @Mock
+    private WorkLikeCountService workLikeCountService;
+
     @InjectMocks
     private WorkService workService;
 
@@ -103,27 +114,26 @@ class WorkServiceTest {
         User author = buildUser(UUID.randomUUID(), "autor@teste.com");
         Article work = buildArticle(id, author, "Obra");
         WorkResponse mapped = buildArticleResponse(id, "Obra", 4L, 2L);
-        when(workRepository.findById(id)).thenReturn(Optional.of(work));
-        when(workRepository.getLikeCount(id)).thenReturn(4L);
+        when(workViewService.recordView(id)).thenReturn(new WorkViewService.ViewedWork(work, 1L));
+        when(workLikeCountService.getCount(id)).thenReturn(4L);
         when(commentRepository.countByWork_Id(id)).thenReturn(2L);
-        when(workMapper.toDTO(work, 4L, 2L)).thenReturn(mapped);
+        when(workMapper.toDTO(work, 4L, 2L, 1L)).thenReturn(mapped);
 
         WorkResponse response = workService.getById(id);
 
         assertSame(mapped, response);
-        verify(workRepository).incrementViewCount(id);
-        verify(workMapper).toDTO(work, 4L, 2L);
+        verify(workViewService).recordView(id);
+        verify(workMapper).toDTO(work, 4L, 2L, 1L);
     }
 
     @Test
     void getByIdShouldFailWhenWorkDoesNotExist() {
         UUID id = UUID.randomUUID();
-        when(workRepository.findById(id)).thenReturn(Optional.empty());
+        when(workViewService.recordView(id)).thenThrow(new WorkNotFoundException("Obra não encontrada"));
 
         assertThrows(WorkNotFoundException.class, () -> workService.getById(id));
 
-        verify(workRepository, never()).incrementViewCount(id);
-        verify(workMapper, never()).toDTO(any(), any(), any());
+        verify(workMapper, never()).toDTO(any(), any(), any(), any());
     }
 
     @Test
@@ -215,7 +225,7 @@ class WorkServiceTest {
 
         when(userRepository.findByEmail(request.authorEmail())).thenReturn(Optional.of(author));
         when(workMapper.toEntity(request)).thenReturn(mapped);
-        when(cloudinaryService.uploadImage(image)).thenReturn("https://res.cloudinary.com/test/image.png");
+        when(cloudinaryService.uploadImage(image)).thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/image.png", "test-public-id"));
         when(workRepository.save(mapped)).thenReturn(saved);
         when(workMapper.toDTO(saved, 0L, 0L)).thenReturn(expected);
 
@@ -238,7 +248,7 @@ class WorkServiceTest {
 
         when(workRepository.findById(id)).thenReturn(Optional.of(existing));
         when(userRepository.findByEmail(author.getEmail())).thenReturn(Optional.of(author));
-        when(cloudinaryService.uploadImage(image)).thenReturn("https://res.cloudinary.com/new/image.png");
+        when(cloudinaryService.uploadImage(image)).thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/new/image.png", "new-public-id"));
         when(workRepository.save(existing)).thenReturn(existing);
         when(workRepository.getLikeCount(id)).thenReturn(0L);
         when(commentRepository.countByWork_Id(id)).thenReturn(0L);
@@ -274,18 +284,35 @@ class WorkServiceTest {
     }
 
     @Test
-    void updateShouldFailWhenAuthorEmailIsBlankAndNoUserMatches() {
+    void updateShouldRejectBlankAuthorBeforeMapping() {
         UUID id = UUID.randomUUID();
         User author = buildUser(UUID.randomUUID(), "autor@teste.com");
         Article work = buildArticle(id, author, "Obra antiga");
         ArticleRequestDTO request = buildArticleRequest("Obra atualizada", " ");
 
         when(workRepository.findById(id)).thenReturn(Optional.of(work));
-        when(userRepository.findByEmail(request.authorEmail())).thenReturn(Optional.empty());
-
-        assertThrows(UserNotFoundException.class, () -> workService.update(id, request));
-        verify(workMapper).partialUpdate(request, work);
+        assertThrows(IllegalArgumentException.class, () -> workService.update(id, request));
+        verify(workMapper, never()).partialUpdate(request, work);
         verify(workRepository, never()).save(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource(value = {
+            "NULL,NULL", "autor@teste.com,Autor externo", "'',NULL", "NULL,'   '"
+    }, nullValues = "NULL")
+    void createAndUpdateShouldShareAuthorshipValidation(String email, String name) {
+        var id = UUID.randomUUID();
+        var author = buildUser(UUID.randomUUID(), "original@teste.com");
+        var work = buildArticle(id, author, "Titulo original");
+        var request = new ArticleRequestDTO("Titulo novo", email, name,
+                LocalDateTime.now().minusDays(1), "Descricao completa", "Conteudo", "Turma A");
+        when(workRepository.findById(id)).thenReturn(Optional.of(work));
+        assertThrows(IllegalArgumentException.class, () -> workService.create(request));
+        assertThrows(IllegalArgumentException.class, () -> workService.update(id, request));
+        org.mockito.Mockito.verifyNoInteractions(workMapper, cloudinaryService, userRepository);
+        verify(workRepository, never()).save(any());
+        assertSame(author, work.getAuthor());
+        assertEquals("Titulo original", work.getTitle());
     }
 
     @Test
@@ -375,6 +402,8 @@ class WorkServiceTest {
 
         workService.delete(id);
 
+        verify(workRepository).deleteLikesByWorkId(id);
+        verify(workRepository).clearIllustrationReferences(id);
         verify(workRepository).deleteById(id);
     }
 
@@ -385,6 +414,8 @@ class WorkServiceTest {
 
         assertThrows(WorkNotFoundException.class, () -> workService.delete(id));
 
+        verify(workRepository, never()).deleteLikesByWorkId(id);
+        verify(workRepository, never()).clearIllustrationReferences(id);
         verify(workRepository, never()).deleteById(id);
     }
 
@@ -449,7 +480,7 @@ class WorkServiceTest {
 
         when(userRepository.findByEmail(request.authorEmail())).thenReturn(Optional.of(author));
         when(workMapper.toEntity(request)).thenReturn(mapped);
-        when(cloudinaryService.uploadImage(image)).thenReturn("https://res.cloudinary.com/test/capa.png");
+        when(cloudinaryService.uploadImage(image)).thenReturn(new CloudinaryUploadResult("https://res.cloudinary.com/test/capa.png", "other-public-id"));
         when(workRepository.save(mapped)).thenReturn(saved);
         when(workMapper.toDTO(saved, 0L, 0L)).thenReturn(expected);
 

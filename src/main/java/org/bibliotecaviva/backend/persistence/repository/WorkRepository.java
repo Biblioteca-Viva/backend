@@ -76,11 +76,19 @@ public interface WorkRepository extends JpaRepository<Work, UUID> {
 
     @Modifying
     @Transactional
-    @Query("UPDATE Work w SET w.viewCount = w.viewCount + 1 WHERE w.id = :id")
-    void incrementViewCount(@Param("id") UUID id);
+    @Query(value = "UPDATE obras SET view_count = view_count + :delta WHERE id = :id", nativeQuery = true)
+    int incrementViewCount(@Param("id") UUID id, @Param("delta") long delta);
 
     @Query(value = "SELECT COUNT(*) FROM likes WHERE work_id = :workId", nativeQuery = true)
     long getLikeCount(@Param("workId") UUID workId);
+
+    @Modifying
+    @Query(value = "DELETE FROM likes WHERE work_id = :workId", nativeQuery = true)
+    void deleteLikesByWorkId(@Param("workId") UUID workId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE Cordel c SET c.illustration = null WHERE c.illustration.id = :workId")
+    void clearIllustrationReferences(@Param("workId") UUID workId);
 
     @Query(value = """
         SELECT w.id, w.title, w.publication_date, w.description, w.type, w.view_count,w.student_class,
