@@ -96,3 +96,4 @@ jobs:
             cd /opt/apps/biblioteca-viva
             docker compose pull
             docker compose up -d
+            docker image prune -f
